@@ -78,10 +78,23 @@ jobs:
 
       - name: Collect release artifact & checksum
         id: artifact
+        shell: bash
         run: |
-          JAR_FILE="$(cd neoforge/build/libs && ls DistantHorizons-neoforge-*.jar | grep -vE '-(all|dev|sources)\.jar$' | head -n 1)"
-          test -n "$JAR_FILE" || { echo "Release jar not found!"; ls -la neoforge/build/libs; exit 1; }
-          JAR_PATH="neoforge/build/libs/${JAR_FILE}"
+          ls -la neoforge/build/libs
+          JAR_PATH=""
+          for f in neoforge/build/libs/*.jar; do
+            case "$f" in
+              *-all.jar|*-dev.jar|*-sources.jar) continue ;;
+              *.jar) JAR_PATH="$f"; break ;;
+            esac
+          done
+          if [[ -z "$JAR_PATH" ]]; then
+            for f in neoforge/build/libs/*-all.jar; do
+              [[ -f "$f" ]] && JAR_PATH="$f" && break
+            done
+          fi
+          test -f "$JAR_PATH" || { echo "Release jar not found!"; exit 1; }
+          JAR_FILE="$(basename "$JAR_PATH")"
           sha256sum "$JAR_PATH" | awk -v f="$JAR_FILE" '{print $1 "  " f}' > "${JAR_PATH}.sha256"
           cat "${JAR_PATH}.sha256"
           echo "jar_path=${JAR_PATH}" >> "$GITHUB_OUTPUT"
