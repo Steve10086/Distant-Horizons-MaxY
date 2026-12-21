@@ -313,8 +313,11 @@ public class GeneratedFullDataSourceProvider extends FullDataSourceProviderV2 im
 	}
 	
 	@Override
-	public CompletableFuture<DataSourceRetrievalResult> queuePositionForRetrieval(Long genPos)
+	public CompletableFuture<DataSourceRetrievalResult> queuePositionForRetrieval(Long requestedPos)
 	{
+		// A generator fills a whole section: page 0 is its target and it adds the other pages itself. A page's position
+		// (regeneration, pregen and requests read them from the database) would get page 0's blocks saved on that page.
+		final long genPos = DhSectionPos.withPageY(requestedPos, 0);
 		IFullDataSourceRetrievalQueue worldGenQueue = this.worldGenQueueRef.get();
 		if (worldGenQueue == null)
 		{
