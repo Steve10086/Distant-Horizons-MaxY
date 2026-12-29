@@ -1,5 +1,6 @@
 package com.seibel.distanthorizons.common.render.openGl.terrain;
 
+import com.seibel.distanthorizons.api.enums.rendering.EDhApiFogColorMode;
 import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiShaderProgram;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.*;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
@@ -36,6 +37,8 @@ import com.seibel.distanthorizons.coreapi.DependencyInjection.ApiEventInjector;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
 
+import java.awt.Color;
+
 import static com.seibel.distanthorizons.lwjgl.LWJGLServiceProvider.LWJGL;
 
 /**
@@ -53,6 +56,7 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 	private static final IIrisAccessor IRIS_ACCESSOR = ModAccessorInjector.INSTANCE.get(IIrisAccessor.class);
 	
 	private static final DhVec3f MODEL_POS = new DhVec3f();
+	private static final long CROSS_FOG_START_NANOS = System.nanoTime();
 	/** single event object used to reduce GC pressure */
 	private static final DhApiBeforeBufferRenderEvent.EventParam BEFORE_BUFFER_RENDER_EVENT_PARAM = new DhApiBeforeBufferRenderEvent.EventParam();
 	
@@ -96,6 +100,12 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 	
 	// Debug Uniform
 	public int uIsWhiteWorld = -1;
+	
+	// Cross-section fog uniforms
+	public int uCrossFogColor = -1;
+	public int uCrossFogCamera = -1;
+	public int uCrossFogTime = -1;
+	public int uCrossFogIsOpaque = -1;
 	
 	//endregion
 	
@@ -148,6 +158,12 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 		
 		// Debug Uniform
 		this.uIsWhiteWorld = this.getUniformLocation("uIsWhiteWorld");
+		
+		// Cross-section fog uniforms
+		this.uCrossFogColor = this.tryGetUniformLocation("uCrossFogColor");
+		this.uCrossFogCamera = this.tryGetUniformLocation("uCrossFogCamera");
+		this.uCrossFogTime = this.tryGetUniformLocation("uCrossFogTime");
+		this.uCrossFogIsOpaque = this.tryGetUniformLocation("uCrossFogIsOpaque");
 		
 		
 		if (GLProxy.getInstance().vertexAttributeBufferBindingSupported)
@@ -294,6 +310,41 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 			dhNearClipDistance += 16f;
 		}
 		this.setUniform(this.uClipDistance, dhNearClipDistance);
+		
+		// Cross-section fog uniforms (world-locked 3D flowing noise on terrain)
+		Color fogColor;
+		if (Config.Client.Advanced.Graphics.Fog.colorMode.get() == EDhApiFogColorMode.USE_SKY_COLOR
+			&& !MC_RENDER.isFogStateSpecial())
+		{
+			fogColor = MC_RENDER.getSkyColor();
+		}
+		else
+		{
+			fogColor = MC_RENDER.getFogColor(renderParameters.partialTicks);
+		}
+		if (this.uCrossFogColor != -1)
+		{
+			this.setUniform(this.uCrossFogColor, new DhVec3f(
+				fogColor.getRed() / 255.0f,
+				fogColor.getGreen() / 255.0f,
+				fogColor.getBlue() / 255.0f));
+		}
+		if (this.uCrossFogCamera != -1)
+		{
+			DhVec3d camPos = MC_RENDER.getCameraExactPosition();
+			this.setUniform(this.uCrossFogCamera, new DhVec3f(
+				(float) (camPos.x % 4096.0),
+				(float) (camPos.y % 4096.0),
+				(float) (camPos.z % 4096.0)));
+		}
+		if (this.uCrossFogTime != -1)
+		{
+			this.setUniform(this.uCrossFogTime, (float) ((System.nanoTime() - CROSS_FOG_START_NANOS) / 1.0e9 % 3600.0));
+		}
+		if (this.uCrossFogIsOpaque != -1)
+		{
+			this.setUniform(this.uCrossFogIsOpaque, true);
+		}
 	}
 	
 	@Override
@@ -392,6 +443,10 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 					
 					GlDhMetaRenderer.INSTANCE.shaderProgramForThisFrame.bind();
 					GlDhMetaRenderer.INSTANCE.shaderProgramForThisFrame.setModelOffsetPos(MODEL_POS);
+					if (GlDhMetaRenderer.INSTANCE.shaderProgramForThisFrame == this && this.uCrossFogIsOpaque != -1)
+					{
+						this.setUniform(this.uCrossFogIsOpaque, opaquePass);
+					}
 					
 					ApiEventInjector.INSTANCE.fireAllEvents(DhApiBeforeBufferRenderEvent.class, BEFORE_BUFFER_RENDER_EVENT_PARAM);
 				}

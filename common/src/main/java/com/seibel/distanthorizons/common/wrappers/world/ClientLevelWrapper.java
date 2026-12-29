@@ -799,6 +799,42 @@ public class ClientLevelWrapper implements IClientLevelWrapper
 		}
 	}
 	
+	@Override
+	public boolean isChunkLoadedWithBlocks(int chunkX, int chunkZ, int minY, int maxY)
+	{
+		try
+		{
+			#if MC_VER <= MC_1_12_2
+			return this.level.getChunkProvider().isChunkGeneratedAt(chunkX, chunkZ);
+			#else
+			net.minecraft.world.level.chunk.LevelChunk chunk = this.level.getChunkSource().getChunkNow(chunkX, chunkZ);
+			if (chunk == null || chunk.isEmpty())
+			{
+				return false;
+			}
+			int count = chunk.getSectionsCount();
+			if (count <= 0)
+			{
+				return false;
+			}
+			int minSec = Math.max(0, Math.min(count - 1, chunk.getSectionIndex(minY)));
+			int maxSec = Math.max(0, Math.min(count - 1, chunk.getSectionIndex(maxY)));
+			for (int s = minSec; s <= maxSec; s++)
+			{
+				if (!chunk.getSection(s).hasOnlyAir())
+				{
+					return true;
+				}
+			}
+			return false;
+			#endif
+		}
+		catch (Exception e)
+		{
+			return false;
+		}
+	}
+	
 	//endregion
 	
 	

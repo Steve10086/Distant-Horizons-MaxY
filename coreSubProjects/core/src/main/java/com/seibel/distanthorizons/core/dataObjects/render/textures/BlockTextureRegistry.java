@@ -52,10 +52,11 @@ public class BlockTextureRegistry
 	public static final int TILE_BYTE_COUNT = TextureUtil.TEXTURE_WIDTH_AND_HEIGHT * TextureUtil.TEXTURE_WIDTH_AND_HEIGHT * 4;
 	
 	/**
-	 * tile ids are stored in 16 vertex bits,
+	 * tile ids are stored in the low 12 bits of the 16-bit vertex padding
+	 * (the top 4 bits carry part of the per-vertex cross-section fog factor);
 	 * if we somehow run out of ids additional faces just render flat
 	 */
-	public static final int MAX_TILE_COUNT = 65_536;
+	public static final int MAX_TILE_COUNT = 4_096;
 	
 	/** renders every face flat, also used when set registration overflows */
 	public static final short UNTEXTURED_ID = 0;

@@ -13,6 +13,7 @@ out float vertexYPos;
 out vec3 vBlockPos;
 flat out uint vNormalIndex;
 flat out uint vTextureTileId;
+out float vCrossFog;
 
 uniform bool uIsWhiteWorld;
 
@@ -63,13 +64,15 @@ void main()
     
     vBlockPos = vec3(vPosition.xyz);
     vNormalIndex = irisData.y;
-    vTextureTileId = irisData.z | (irisData.w << 8u);
+    vTextureTileId = (irisData.z | (irisData.w << 8u)) & 0x0FFFu;
     
     vertexWorldPos = vPosition.xyz + uModelOffset;
     
     vertexYPos = vPosition.y + uWorldYOffset;
     
     uint meta = vPosition.a;
+    uint crossFog6 = ((irisData.w >> 4u) & 0xFu) | (((meta >> 14u) & 0x3u) << 4u);
+    vCrossFog = float(crossFog6) / 63.0;
     
     uint mirco = (meta & 0xFF00u) >> 8u; // mirco offset which is a xyz 2bit value
     // 0b00 = no offset

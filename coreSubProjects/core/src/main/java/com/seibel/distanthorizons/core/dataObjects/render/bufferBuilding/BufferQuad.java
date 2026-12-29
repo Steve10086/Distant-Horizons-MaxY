@@ -58,6 +58,11 @@ public final class BufferQuad
 	public byte skyLight;
 	public byte blockLight;
 	public EDhDirection direction;
+	/** Per-vertex 6-bit (0..63) cross-section fog factor matching {@link LodQuadBuilder#DIRECTION_VERTEX_IBO_QUAD} vertex order. */
+	public byte crossFog0;
+	public byte crossFog1;
+	public byte crossFog2;
+	public byte crossFog3;
 	
 	public boolean hasError = false;
 	
@@ -78,6 +83,15 @@ public final class BufferQuad
 	public void set(short x, short y, short z, short widthEastWest, short widthNorthSouthOrHeight,
 		int color, short textureTileId, byte irisBlockMaterialId, byte skylight, byte blockLight,
 		EDhDirection direction)
+	{
+		this.set(x, y, z, widthEastWest, widthNorthSouthOrHeight,
+			color, textureTileId, irisBlockMaterialId, skylight, blockLight,
+			direction, (byte) 0, (byte) 0, (byte) 0, (byte) 0);
+	}
+	
+	public void set(short x, short y, short z, short widthEastWest, short widthNorthSouthOrHeight,
+		int color, short textureTileId, byte irisBlockMaterialId, byte skylight, byte blockLight,
+		EDhDirection direction, byte crossFog0, byte crossFog1, byte crossFog2, byte crossFog3)
 	{
 		if (widthEastWest == 0 || widthNorthSouthOrHeight == 0)
 		{
@@ -101,6 +115,10 @@ public final class BufferQuad
 		this.skyLight = skylight;
 		this.blockLight = blockLight;
 		this.direction = direction;
+		this.crossFog0 = crossFog0;
+		this.crossFog1 = crossFog1;
+		this.crossFog2 = crossFog2;
+		this.crossFog3 = crossFog3;
 		this.sortKeyEastWest = computeSortKey(direction, true);
 		this.sortKeyNorthSouth = computeSortKey(direction, false);
 	}
@@ -314,14 +332,22 @@ public final class BufferQuad
 		}
 		
 		// do the quads' color, light, etc. match?
-		// (quads sharing a texture tile can merge since the texture repeats per block)
+		// (quads sharing a texture tile can merge since the texture repeats per block;
+		//  quads with uniform identical cross-section fog can also merge, while gradient quads stay distinct)
 		if (this.color != quad.color ||
 				this.textureTileId != quad.textureTileId ||
 				this.irisBlockMaterialId != quad.irisBlockMaterialId ||
 				this.skyLight != quad.skyLight ||
-				this.blockLight != quad.blockLight)
+				this.blockLight != quad.blockLight ||
+				this.crossFog0 != this.crossFog1 ||
+				this.crossFog0 != this.crossFog2 ||
+				this.crossFog0 != this.crossFog3 ||
+				quad.crossFog0 != this.crossFog0 ||
+				quad.crossFog1 != this.crossFog0 ||
+				quad.crossFog2 != this.crossFog0 ||
+				quad.crossFog3 != this.crossFog0)
 		{
-			// we can only merge identically colored/lit quads
+			// we can only merge identically colored/lit/fogged quads
 			return false;
 		}
 		

@@ -27,10 +27,14 @@ import com.seibel.distanthorizons.common.render.openGl.postProcessing.GlScreenQu
 import com.seibel.distanthorizons.common.wrappers.minecraft.MinecraftGLWrapper;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.common.render.openGl.util.GlAbstractShaderRenderer;
+import com.seibel.distanthorizons.core.render.DhGapFogField;
 import com.seibel.distanthorizons.core.render.RenderParams;
 import com.seibel.distanthorizons.core.util.RenderUtil;
+import com.seibel.distanthorizons.core.util.math.DhVec3d;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRenderWrapper;
+import com.seibel.distanthorizons.core.wrapperInterfaces.render.AbstractDhRenderApiDefinition;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 
@@ -42,9 +46,11 @@ public class GlDhFarFadeShader extends GlAbstractShaderRenderer
 	
 	private static final IMinecraftRenderWrapper MC_RENDER = SingletonInjector.INSTANCE.get(IMinecraftRenderWrapper.class);
 	private static final MinecraftGLWrapper GLMC = MinecraftGLWrapper.INSTANCE;
+	private static final AbstractDhRenderApiDefinition RENDER_DEF = SingletonInjector.INSTANCE.get(AbstractDhRenderApiDefinition.class);
 	
 	
 	public int frameBuffer = -1;
+	public int dhGapFieldTexture = -1;
 	
 	private DhApiMat4f inverseDhMvmProjMatrix;
 	
@@ -62,6 +68,12 @@ public class GlDhFarFadeShader extends GlAbstractShaderRenderer
 	public int uEndFadeBlockDistance = -1;
 	
 	public int uDepthIsZeroToPositiveOne = -1;
+	
+	// 3D volumetric GapFog uniforms (matching MaxY's FogControl.BOX_GLSL)
+	public int uDhGapField = -1;
+	public int uDhGapOrigin = -1;
+	public int uDhGapSize = -1;
+	public int uDhGapCamera = -1;
 	
 	
 	
@@ -94,6 +106,11 @@ public class GlDhFarFadeShader extends GlAbstractShaderRenderer
 		this.uEndFadeBlockDistance = this.shader.tryGetUniformLocation("uEndFadeBlockDistance");
 		
 		this.uDepthIsZeroToPositiveOne = this.shader.tryGetUniformLocation("uDepthIsZeroToPositiveOne");
+		
+		this.uDhGapField = this.shader.tryGetUniformLocation("uDhGapField");
+		this.uDhGapOrigin = this.shader.tryGetUniformLocation("uDhGapOrigin");
+		this.uDhGapSize = this.shader.tryGetUniformLocation("uDhGapSize");
+		this.uDhGapCamera = this.shader.tryGetUniformLocation("uDhGapCamera");
 	}
 	
 	
@@ -117,6 +134,46 @@ public class GlDhFarFadeShader extends GlAbstractShaderRenderer
 		
 		this.shader.setUniform(this.uDepthIsZeroToPositiveOne, (RENDER_DEF.getDepthRange() == EDhApiDepthRange.ZERO_TO_POS_ONE) ? 1 : 0);
 		
+		DhGapFogField gap = DhGapFogField.INSTANCE;
+		DhVec3d camPos = MC_RENDER.getCameraExactPosition();
+		boolean activeField = gap.hasField() && this.dhGapFieldTexture != -1;
+		if (this.uDhGapOrigin >= 0)
+		{
+			if (activeField)
+			{
+				LWJGL.glUniform4f(this.uDhGapOrigin,
+					(float) (gap.getMinBlockX() - camPos.x),
+					(float) (gap.getMinBlockY() - camPos.y),
+					(float) (gap.getMinBlockZ() - camPos.z),
+					DhGapFogField.CAP);
+			}
+			else
+			{
+				LWJGL.glUniform4f(this.uDhGapOrigin, 0.0f, 0.0f, 0.0f, 0.0f);
+			}
+		}
+		if (this.uDhGapSize >= 0)
+		{
+			if (activeField)
+			{
+				LWJGL.glUniform4f(this.uDhGapSize,
+					gap.getSizeBlockX(),
+					gap.getSizeBlockY(),
+					gap.getSizeBlockZ(),
+					gap.getFlowTimeSeconds());
+			}
+			else
+			{
+				LWJGL.glUniform4f(this.uDhGapSize, 1.0f, 1.0f, 1.0f, 0.0f);
+			}
+		}
+		if (this.uDhGapCamera >= 0)
+		{
+			LWJGL.glUniform3f(this.uDhGapCamera,
+				(float) (camPos.x % 4096.0),
+				(float) (camPos.y % 4096.0),
+				(float) (camPos.z % 4096.0));
+		}
 	}
 	
 	public void setProjectionMatrix(RenderParams renderParams)
@@ -158,6 +215,8 @@ public class GlDhFarFadeShader extends GlAbstractShaderRenderer
 		int prevTexture1 = LWJGL.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
 		GLMC.glActiveTexture(GL13.GL_TEXTURE2);
 		int prevTexture2 = LWJGL.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+		LWJGL.glActiveTexture(GL13.GL_TEXTURE3);
+		int prevTexture3D = LWJGL.glGetInteger(GL12.GL_TEXTURE_BINDING_3D);
 		
 		GLMC.glActiveTexture(GL13.GL_TEXTURE0);
 		GLMC.glBindTexture(depthTextureId);
@@ -171,6 +230,16 @@ public class GlDhFarFadeShader extends GlAbstractShaderRenderer
 		GLMC.glBindTexture(colorTextureId);
 		LWJGL.glUniform1i(this.uDhColorTexture, 2);
 		
+		LWJGL.glActiveTexture(GL13.GL_TEXTURE3);
+		if (this.dhGapFieldTexture != -1)
+		{
+			LWJGL.glBindTexture(GL12.GL_TEXTURE_3D, this.dhGapFieldTexture);
+		}
+		if (this.uDhGapField >= 0)
+		{
+			LWJGL.glUniform1i(this.uDhGapField, 3);
+		}
+		
 		
 		GlScreenQuad.INSTANCE.render();
 		
@@ -180,6 +249,8 @@ public class GlDhFarFadeShader extends GlAbstractShaderRenderer
 		GLMC.glBindTexture(prevTexture1);
 		GLMC.glActiveTexture(GL13.GL_TEXTURE2);
 		GLMC.glBindTexture(prevTexture2);
+		LWJGL.glActiveTexture(GL13.GL_TEXTURE3);
+		LWJGL.glBindTexture(GL12.GL_TEXTURE_3D, prevTexture3D);
 		GLMC.glActiveTexture(prevActiveTexture);
 	}
 	

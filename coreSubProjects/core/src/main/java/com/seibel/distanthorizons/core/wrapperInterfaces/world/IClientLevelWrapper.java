@@ -47,4 +47,7 @@ public interface IClientLevelWrapper extends ILevelWrapper
 	
 	float getShade(EDhDirection lodDirection);
 	
+	/** @return true if the vanilla client currently has the given chunk loaded with non-air blocks in [minY, maxY] */
+	default boolean isChunkLoadedWithBlocks(int chunkX, int chunkZ, int minY, int maxY) { return false; }
+	
 }

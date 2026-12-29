@@ -6,6 +6,7 @@ in vec3 vertexWorldPos;
 in vec3 vBlockPos;
 flat in uint vNormalIndex;
 flat in uint vTextureTileId;
+in float vCrossFog;
 in vec4 gl_FragCoord;
 
 out vec4 fragColor;
@@ -25,6 +26,12 @@ uniform int uNoiseSteps;
 uniform float uNoiseIntensity;
 uniform int uNoiseDropoff;
 uniform bool uDitherDhRendering;
+
+// Cross-section terrain fog uniforms (GapFog-style flowing 3D fade strictly on DH top surface + full fade on sides)
+uniform vec3 uCrossFogColor;
+uniform vec3 uCrossFogCamera;
+uniform float uCrossFogTime;
+uniform bool uCrossFogIsOpaque;
 
 
 // The random functions for diffrent dimentions
@@ -112,6 +119,23 @@ vec2 blockFaceUv()
     }
 }
 
+// Smooth quintic 3D value noise matching MaxY's GapFog aesthetic on terrain surfaces
+float maxyCrossHash(vec3 cell)
+{
+    return fract(sin(dot(cell, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+}
+
+float maxyCrossNoise(vec3 p)
+{
+    vec3 cell = floor(p);
+    vec3 f = fract(p);
+    f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    return mix(mix(mix(maxyCrossHash(cell), maxyCrossHash(cell + vec3(1.0, 0.0, 0.0)), f.x),
+                   mix(maxyCrossHash(cell + vec3(0.0, 1.0, 0.0)), maxyCrossHash(cell + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+               mix(mix(maxyCrossHash(cell + vec3(0.0, 0.0, 1.0)), maxyCrossHash(cell + vec3(1.0, 0.0, 1.0)), f.x),
+                   mix(maxyCrossHash(cell + vec3(0.0, 1.0, 1.0)), maxyCrossHash(cell + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
+}
+
 void main()
 {
     fragColor = vertexColor;
@@ -166,5 +190,33 @@ void main()
         && vTextureTileId == 0u)
     {
         applyNoise(fragColor, viewDist);
+    }
+    
+    if (vCrossFog > 0.001)
+    {
+        const float LIP = 31.0 / 63.0;
+        float crossFogFactor = 1.0;
+        if (vCrossFog <= LIP)
+        {
+            // Block distance inward from the cut edge (0..48), matching MaxY's GapFog transition width (12..36, median 24).
+            float signedDist = (1.0 - vCrossFog / LIP) * 48.0;
+            vec3 world = vertexWorldPos + uCrossFogCamera;
+            float n = 0.65 * maxyCrossNoise(world / 20.0 + vec3(0.11, 0.04, 0.07) * uCrossFogTime)
+                    + 0.35 * maxyCrossNoise(world / 7.0  - vec3(0.05, 0.13, 0.09) * uCrossFogTime);
+            crossFogFactor = 1.0 - smoothstep(0.0, 24.0 * (0.5 + n), signedDist);
+        }
+        
+        if (uCrossFogIsOpaque)
+        {
+            // Keep full depth occlusion while carrying (1 - crossFogFactor) in alpha through SSAO/Fog
+            // for live-sky blending + 3D volumetric GapFog ray-marching in dh_fade.frag.
+            fragColor.a = mix(1.0, 0.004, crossFogFactor);
+        }
+        else
+        {
+            // Transparent pass (water): fade water alpha smoothly into the already-fading seabed alpha.
+            fragColor.rgb = mix(fragColor.rgb, uCrossFogColor, crossFogFactor);
+            fragColor.a *= (1.0 - crossFogFactor);
+        }
     }
 }

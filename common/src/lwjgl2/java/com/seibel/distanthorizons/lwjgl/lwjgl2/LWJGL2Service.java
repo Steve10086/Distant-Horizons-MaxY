@@ -1018,9 +1018,23 @@ public class LWJGL2Service implements ILWJGLService
 	}
 	
 	@Override
+	public void glTexParameterfv(int target, int pname, float[] params)
+	{
+		FloatBuffer buf = (FloatBuffer) MemoryUtilities.memAllocFloat(params.length).put(params).flip();
+		GL11.glTexParameter(target, pname, buf);
+		MemoryUtilities.memFree(buf);
+	}
+	
+	@Override
 	public void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, ByteBuffer pixels)
 	{
 		GL11.glTexImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+	}
+	
+	@Override
+	public void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels)
+	{
+		org.lwjgl.opengl.GL12.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels);
 	}
 	@Override
 	public void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ByteBuffer pixels)

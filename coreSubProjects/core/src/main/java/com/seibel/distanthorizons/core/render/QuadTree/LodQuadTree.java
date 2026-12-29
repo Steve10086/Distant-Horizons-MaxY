@@ -830,6 +830,22 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			}
 			
 			LodRenderSection renderSection = this.tryGetValue(pos);
+			if (renderSection == null)
+			{
+				// If a finer neighbor finished generating, also refresh an active coarser ancestor
+				// rendering across the LOD boundary so it immediately drops any temporary cut-edge fog.
+				long parentPos = DhSectionPos.getParentPos(pos);
+				while (DhSectionPos.getDetailLevel(parentPos) <= this.treeRootDetailLevel)
+				{
+					LodRenderSection ancestor = this.tryGetValue(parentPos);
+					if (ancestor != null && ancestor.getRenderingEnabled())
+					{
+						renderSection = ancestor;
+						break;
+					}
+					parentPos = DhSectionPos.getParentPos(parentPos);
+				}
+			}
 			if (renderSection != null)
 			{
 				// the section only needs to be updated if a buffer is currently present 
@@ -1371,6 +1387,15 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			long adjacentPos = DhSectionPos.getAdjacentPos(pos, direction);
 			this.sectionsToReload.add(adjacentPos);
 		}
+		// Also queue diagonal neighbors so 3x3 padded cut-edge fog fields at 90-degree staircase
+		// corners stay seamless immediately when a corner section finishes generating.
+		byte detail = DhSectionPos.getDetailLevel(pos);
+		int px = DhSectionPos.getX(pos);
+		int pz = DhSectionPos.getZ(pos);
+		this.sectionsToReload.add(DhSectionPos.encode(detail, px - 1, pz - 1));
+		this.sectionsToReload.add(DhSectionPos.encode(detail, px + 1, pz - 1));
+		this.sectionsToReload.add(DhSectionPos.encode(detail, px - 1, pz + 1));
+		this.sectionsToReload.add(DhSectionPos.encode(detail, px + 1, pz + 1));
 	}
 	
 	//endregion external render requests

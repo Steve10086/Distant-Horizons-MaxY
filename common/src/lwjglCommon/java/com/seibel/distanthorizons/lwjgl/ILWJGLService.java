@@ -199,7 +199,9 @@ public interface ILWJGLService
 	void glCopyTexSubImage2D(int target, int level, int xoffset, int yoffset, int x, int y, int width, int height);
 	void glPixelStorei(int pname, int param);
 	void glTexParameteri(int target, int pname, int param);
+	void glTexParameterfv(int target, int pname, float[] params);
 	void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, ByteBuffer pixels);
+	void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels);
 	void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ByteBuffer pixels);
 	void glGenerateMipmap(int target);
 	boolean glIsTexture(int texture);

@@ -14,6 +14,7 @@ Changes:
 - A chunk that holds only some of its sections no longer overwrites the stored data of the others.
 - Chunk generator output is laid over the rough surface data of paged levels.
 - Block tinting uses the page's lowest Y.
+- Exposed solid LOD cross-sections at unloaded edges fade into 3D volumetric GapFog instead of rendering repeated vertical downward LOD slabs.
 
 License: the same as upstream, see `LICENSE.LESSER.txt`, `LICENSE.txt` and `LICENSE-LOGOS.txt`.
 

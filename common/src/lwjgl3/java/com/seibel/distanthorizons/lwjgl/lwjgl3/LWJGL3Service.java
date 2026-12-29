@@ -815,9 +815,21 @@ public class LWJGL3Service implements ILWJGLService
 	}
 	
 	@Override
+	public void glTexParameterfv(int target, int pname, float[] params)
+	{
+		GL11C.glTexParameterfv(target, pname, params);
+	}
+	
+	@Override
 	public void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, ByteBuffer pixels)
 	{
 		GL11C.glTexImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+	}
+	
+	@Override
+	public void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels)
+	{
+		GL12C.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels);
 	}
 	
 	@Override

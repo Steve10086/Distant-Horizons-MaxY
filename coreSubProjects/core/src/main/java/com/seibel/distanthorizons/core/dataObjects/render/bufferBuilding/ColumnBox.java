@@ -48,6 +48,13 @@ public class ColumnBox
 	 */
 	private static final byte SKYLIGHT_COVERED = -1;
 	
+	/** Horizontal distance (in blocks) inward from a cut cross-section edge over which top-surface fog fades out. */
+	public static final float CROSS_FOG_TOP_BLOCKS = 48.0f;
+	/** Encoded 6-bit value at the 90-degree lip where top surface meets the vertical cut face (0..31 top, 63 cut wall). */
+	private static final int CROSS_FOG_LIP = 31;
+	/** Encoded 6-bit value marking an exposed cross-section face (100% full fog). */
+	private static final byte CROSS_FOG_FULL = 63;
+	
 	
 	
 	//=========//
@@ -61,8 +68,9 @@ public class ColumnBox
 		short minX, short minY, short minZ,
 		int color, byte irisBlockMaterialId, byte skyLight, byte blockLight,
 		long topData, long bottomData, 
-		ColumnRenderView[] adjData, boolean[] isAdjDataSameDetailLevel,
-		short @Nullable [] faceTileIdsByDirectionOrdinal)
+		ColumnRenderView[] adjData, boolean[] isAdjDataSameDetailLevel, boolean[] adjCutAllowed,
+		short @Nullable [] faceTileIdsByDirectionOrdinal,
+		float @Nullable [] cornerEdgeDist, int relX, int relZ, boolean isTheEnd)
 	{
 		//================//
 		// variable setup //
@@ -80,6 +88,21 @@ public class ColumnBox
 		boolean overVoid = !RenderDataPointUtil.doesDataPointExist(bottomData);
 		boolean isTopTransparent = RenderDataPointUtil.getAlpha(topData) < 255 && transparencyEnabled;
 		boolean isBottomTransparent = RenderDataPointUtil.getAlpha(bottomData) < 255 && transparencyEnabled;
+		
+		// Corner horizontal distances to nearest true cut edge (in blocks, capped at CROSS_FOG_TOP_BLOCKS).
+		float d00 = CROSS_FOG_TOP_BLOCKS, d10 = CROSS_FOG_TOP_BLOCKS, d01 = CROSS_FOG_TOP_BLOCKS, d11 = CROSS_FOG_TOP_BLOCKS;
+		if (cornerEdgeDist != null)
+		{
+			final int grid = ColumnRenderSource.WIDTH + 1;
+			d00 = cornerEdgeDist[relX * grid + relZ];
+			d10 = cornerEdgeDist[(relX + 1) * grid + relZ];
+			d01 = cornerEdgeDist[relX * grid + (relZ + 1)];
+			d11 = cornerEdgeDist[(relX + 1) * grid + (relZ + 1)];
+		}
+		byte topF00 = encodeTopFog(d00);
+		byte topF10 = encodeTopFog(d10);
+		byte topF01 = encodeTopFog(d01);
+		byte topF11 = encodeTopFog(d11);
 		
 		// defaulting to a value far below what we can normally render means we
 		// don't need to have an additional "is cave culling enabled" check
@@ -119,12 +142,14 @@ public class ColumnBox
 			
 			if (!skipTop)
 			{
+				// UP vertex order in LodQuadBuilder: (1,0), (1,1), (0,1), (0,0)
 				builder.addQuadUp(
 					minX, maxY, minZ, 
 					blockWidth, 
 					ColorUtil.applyShade(color, clientLevelWrapper.getShade(EDhDirection.UP)), tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.UP),
 					irisBlockMaterialId, 
-					skyLightTop, blockLight);
+					skyLightTop, blockLight,
+					topF10, topF11, topF01, topF00);
 			}
 		}
 		
@@ -135,12 +160,22 @@ public class ColumnBox
 					&& !isBottomTransparent;
 			if (!skipBottom)
 			{
+				// An exposed bottom face at the bottom of a vertical page / over void fades completely into sky.
+				boolean fullBottomFog = !isTheEnd && overVoid && minY == 0;
+				// DOWN vertex order in LodQuadBuilder: (0,0), (0,1), (1,1), (1,0)
 				builder.addQuadDown(
 					minX, minY, minZ, 
 					blockWidth, 
-					ColorUtil.applyShade(color, clientLevelWrapper.getShade(EDhDirection.DOWN)), tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.DOWN), 
+					fullBottomFog
+						? ColorUtil.setAlpha(ColorUtil.applyShade(color, clientLevelWrapper.getShade(EDhDirection.DOWN)), 255)
+						: ColorUtil.applyShade(color, clientLevelWrapper.getShade(EDhDirection.DOWN)),
+					tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.DOWN), 
 					irisBlockMaterialId, 
-					skyLightBottom, blockLight);
+					skyLightBottom, blockLight,
+					fullBottomFog ? CROSS_FOG_FULL : topF00,
+					fullBottomFog ? CROSS_FOG_FULL : topF01,
+					fullBottomFog ? CROSS_FOG_FULL : topF11,
+					fullBottomFog ? CROSS_FOG_FULL : topF10);
 			}
 		}
 		
@@ -154,18 +189,28 @@ public class ColumnBox
 		{
 			ColumnRenderView adjCol = adjData[EDhDirection.NORTH.compassIndex];
 			boolean adjSameDetailLevel = isAdjDataSameDetailLevel[EDhDirection.NORTH.compassIndex];
-			// if the adjacent column is null that generally means the adjacent area hasn't been generated yet
+			boolean cutAllowed = adjCutAllowed[EDhDirection.NORTH.compassIndex];
 			if (adjCol == null)
 			{
-				// Add an adjacent face if this is opaque face or transparent over the void.
-				if (!isTransparent || overVoid)
+				if (!isTransparent || overVoid || cutAllowed)
 				{
-					builder.addQuadAdj(
-						EDhDirection.NORTH, 
-						minX, minY, minZ, 
-						blockWidth, yHeight, 
-						color, tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.NORTH),
-						irisBlockMaterialId, LodUtil.MAX_MC_LIGHT, blockLight);
+					if (cutAllowed)
+					{
+						addCutVerticalQuads(
+							builder, EDhDirection.NORTH,
+							minX, minY, minZ, blockWidth, yHeight,
+							ColorUtil.setAlpha(ColorUtil.applyShade(color, clientLevelWrapper.getShade(EDhDirection.NORTH)), 255),
+							tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.NORTH),
+							irisBlockMaterialId, LodUtil.MAX_MC_LIGHT, blockLight);
+					}
+					else
+					{
+						builder.addQuadAdj(
+							EDhDirection.NORTH, minX, minY, minZ, blockWidth, yHeight,
+							ColorUtil.applyShade(color, clientLevelWrapper.getShade(EDhDirection.NORTH)),
+							tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.NORTH),
+							irisBlockMaterialId, LodUtil.MAX_MC_LIGHT, blockLight);
+					}
 				}
 			}
 			else
@@ -175,7 +220,7 @@ public class ColumnBox
 					adjCol, faceTileIdsByDirectionOrdinal,
 					adjSameDetailLevel, caveCullingMaxY, EDhDirection.NORTH, 
 					minX, minY, minZ, blockWidth, yHeight,
-					color, irisBlockMaterialId, blockLight);
+					color, irisBlockMaterialId, blockLight, topF00, topF10, cutAllowed);
 			}
 		}
 		
@@ -183,16 +228,28 @@ public class ColumnBox
 		{
 			ColumnRenderView adjCol = adjData[EDhDirection.SOUTH.compassIndex];
 			boolean adjSameDetailLevel = isAdjDataSameDetailLevel[EDhDirection.SOUTH.compassIndex];
+			boolean cutAllowed = adjCutAllowed[EDhDirection.SOUTH.compassIndex];
 			if (adjCol == null)
 			{
-				if (!isTransparent || overVoid)
+				if (!isTransparent || overVoid || cutAllowed)
 				{
-					builder.addQuadAdj(
-						EDhDirection.SOUTH, 
-						minX, minY, maxZ, 
-						blockWidth, yHeight, 
-						color, tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.SOUTH),
-						irisBlockMaterialId, LodUtil.MAX_MC_LIGHT, blockLight);
+					if (cutAllowed)
+					{
+						addCutVerticalQuads(
+							builder, EDhDirection.SOUTH,
+							minX, minY, maxZ, blockWidth, yHeight,
+							ColorUtil.setAlpha(ColorUtil.applyShade(color, clientLevelWrapper.getShade(EDhDirection.SOUTH)), 255),
+							tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.SOUTH),
+							irisBlockMaterialId, LodUtil.MAX_MC_LIGHT, blockLight);
+					}
+					else
+					{
+						builder.addQuadAdj(
+							EDhDirection.SOUTH, minX, minY, maxZ, blockWidth, yHeight,
+							ColorUtil.applyShade(color, clientLevelWrapper.getShade(EDhDirection.SOUTH)),
+							tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.SOUTH),
+							irisBlockMaterialId, LodUtil.MAX_MC_LIGHT, blockLight);
+					}
 				}
 			}
 			else
@@ -202,7 +259,7 @@ public class ColumnBox
 					adjCol, faceTileIdsByDirectionOrdinal,
 					adjSameDetailLevel, caveCullingMaxY, EDhDirection.SOUTH,
 					minX, minY, maxZ, blockWidth, yHeight,
-					color, irisBlockMaterialId, blockLight);
+					color, irisBlockMaterialId, blockLight, topF01, topF11, cutAllowed);
 			}
 		}
 		
@@ -210,16 +267,28 @@ public class ColumnBox
 		{
 			ColumnRenderView adjCol = adjData[EDhDirection.WEST.compassIndex];
 			boolean adjSameDetailLevel = isAdjDataSameDetailLevel[EDhDirection.WEST.compassIndex];
+			boolean cutAllowed = adjCutAllowed[EDhDirection.WEST.compassIndex];
 			if (adjCol == null)
 			{
-				if (!isTransparent || overVoid)
+				if (!isTransparent || overVoid || cutAllowed)
 				{
-					builder.addQuadAdj(
-						EDhDirection.WEST, 
-						minX, minY, minZ, 
-						blockWidth, yHeight, 
-						color, tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.WEST),
-						irisBlockMaterialId, LodUtil.MAX_MC_LIGHT, blockLight);
+					if (cutAllowed)
+					{
+						addCutVerticalQuads(
+							builder, EDhDirection.WEST,
+							minX, minY, minZ, blockWidth, yHeight,
+							ColorUtil.setAlpha(ColorUtil.applyShade(color, clientLevelWrapper.getShade(EDhDirection.WEST)), 255),
+							tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.WEST),
+							irisBlockMaterialId, LodUtil.MAX_MC_LIGHT, blockLight);
+					}
+					else
+					{
+						builder.addQuadAdj(
+							EDhDirection.WEST, minX, minY, minZ, blockWidth, yHeight,
+							ColorUtil.applyShade(color, clientLevelWrapper.getShade(EDhDirection.WEST)),
+							tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.WEST),
+							irisBlockMaterialId, LodUtil.MAX_MC_LIGHT, blockLight);
+					}
 				}
 			}
 			else
@@ -229,7 +298,7 @@ public class ColumnBox
 					adjCol, faceTileIdsByDirectionOrdinal,
 					adjSameDetailLevel, caveCullingMaxY, EDhDirection.WEST, 
 					minX, minY, minZ, blockWidth, yHeight,
-					color, irisBlockMaterialId, blockLight);
+					color, irisBlockMaterialId, blockLight, topF00, topF01, cutAllowed);
 			}
 		}
 		
@@ -237,16 +306,28 @@ public class ColumnBox
 		{
 			ColumnRenderView adjCol = adjData[EDhDirection.EAST.compassIndex];
 			boolean adjSameDetailLevel = isAdjDataSameDetailLevel[EDhDirection.EAST.compassIndex];
+			boolean cutAllowed = adjCutAllowed[EDhDirection.EAST.compassIndex];
 			if (adjCol == null)
 			{
-				if (!isTransparent || overVoid)
+				if (!isTransparent || overVoid || cutAllowed)
 				{
-					builder.addQuadAdj(
-						EDhDirection.EAST, 
-						maxX, minY, minZ, 
-						blockWidth, yHeight, 
-						color, tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.EAST),
-						irisBlockMaterialId, LodUtil.MAX_MC_LIGHT, blockLight);
+					if (cutAllowed)
+					{
+						addCutVerticalQuads(
+							builder, EDhDirection.EAST,
+							maxX, minY, minZ, blockWidth, yHeight,
+							ColorUtil.setAlpha(ColorUtil.applyShade(color, clientLevelWrapper.getShade(EDhDirection.EAST)), 255),
+							tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.EAST),
+							irisBlockMaterialId, LodUtil.MAX_MC_LIGHT, blockLight);
+					}
+					else
+					{
+						builder.addQuadAdj(
+							EDhDirection.EAST, maxX, minY, minZ, blockWidth, yHeight,
+							ColorUtil.applyShade(color, clientLevelWrapper.getShade(EDhDirection.EAST)),
+							tryGetTextureId(faceTileIdsByDirectionOrdinal, EDhDirection.EAST),
+							irisBlockMaterialId, LodUtil.MAX_MC_LIGHT, blockLight);
+					}
 				}
 			}
 			else
@@ -256,7 +337,7 @@ public class ColumnBox
 					adjCol, faceTileIdsByDirectionOrdinal,
 					adjSameDetailLevel, caveCullingMaxY, EDhDirection.EAST, 
 					maxX, minY, minZ, blockWidth, yHeight,
-					color, irisBlockMaterialId, blockLight);
+					color, irisBlockMaterialId, blockLight, topF10, topF11, cutAllowed);
 			}
 		}
 	}
@@ -266,7 +347,8 @@ public class ColumnBox
 		@NotNull ColumnRenderView adjColumnView, short @Nullable [] faceTileIdsByDirectionOrdinal,
 		boolean adjacentIsSameDetailLevel, int caveCullingMaxY, EDhDirection direction,
 		short x, short yMin, short z, short horizontalBlockWidth, short ySize,
-		int color, byte irisBlockMaterialId, byte blockLight)
+		int color, byte irisBlockMaterialId, byte blockLight,
+		byte cornerFog0, byte cornerFog1, boolean cutAllowed)
 	{
 		// pooled arrays
 		LongArrayList segments = phantomArrayCheckout.getLongArray(0, 0);
@@ -282,15 +364,30 @@ public class ColumnBox
 		color = ColorUtil.applyShade(color, clientLevelWrapper.getShade(direction));
 		
 		if (adjColumnView.size == 0
+			|| !RenderDataPointUtil.doesDataPointExist(adjColumnView.get(0))
 			|| RenderDataPointUtil.hasZeroHeight(adjColumnView.get(0)))
 		{
-			builder.addQuadAdj(
-				direction, 
-				x, yMin, z, 
-				horizontalBlockWidth, ySize, 
-				color, tryGetTextureId(faceTileIdsByDirectionOrdinal, direction),
-				irisBlockMaterialId, 
-				LodUtil.MAX_MC_LIGHT, blockLight);
+			if (cutAllowed)
+			{
+				// Force opaque on exposed cut faces (including water cut walls) so they write depth + mask cleanly.
+				addCutVerticalQuads(
+					builder, direction,
+					x, yMin, z, horizontalBlockWidth, ySize,
+					ColorUtil.setAlpha(color, 255), tryGetTextureId(faceTileIdsByDirectionOrdinal, direction),
+					irisBlockMaterialId,
+					LodUtil.MAX_MC_LIGHT, blockLight);
+			}
+			else
+			{
+				builder.addQuadAdj(
+					direction, 
+					x, yMin, z, 
+					horizontalBlockWidth, ySize, 
+					color, tryGetTextureId(faceTileIdsByDirectionOrdinal, direction),
+					irisBlockMaterialId, 
+					LodUtil.MAX_MC_LIGHT, blockLight,
+					cornerFog0, cornerFog0, cornerFog1, cornerFog1);
+			}
 			return;
 		}
 		
@@ -438,7 +535,8 @@ public class ColumnBox
 				irisBlockMaterialId, blockLight,
 				YSegmentUtil.getSkyLight(segment), 
 				inputTransparent, 
-				YSegmentUtil.getEndY(segment), YSegmentUtil.getStartY(segment)
+				YSegmentUtil.getEndY(segment), YSegmentUtil.getStartY(segment),
+				cornerFog0, cornerFog1
 			);
 		}
 	}
@@ -502,7 +600,8 @@ public class ColumnBox
 		byte irisBlockMaterialId, 
 		byte blockLight, byte lastSkyLight, 
 		boolean inputTransparent, 
-		int quadTopY, int quadBottomY
+		int quadTopY, int quadBottomY,
+		byte cornerFog0, byte cornerFog1
 		)
 	{
 		// invalid positions will have a negative skylight
@@ -527,12 +626,64 @@ public class ColumnBox
 			return;
 		}
 		
+		if (cornerFog0 == 0 && cornerFog1 == 0)
+		{
+			builder.addQuadAdj(
+				direction, 
+				x, (short) quadBottomY, z, 
+				horizontalWidth, height, 
+				color, faceTextureId,
+				irisBlockMaterialId, lastSkyLight, blockLight);
+		}
+		else
+		{
+			int[][] qb = LodQuadBuilder.DIRECTION_VERTEX_IBO_QUAD[direction.faceIndex];
+			byte f0 = qb[0][0] == 1 ? cornerFog1 : cornerFog0;
+			byte f1 = qb[1][0] == 1 ? cornerFog1 : cornerFog0;
+			byte f2 = qb[2][0] == 1 ? cornerFog1 : cornerFog0;
+			byte f3 = qb[3][0] == 1 ? cornerFog1 : cornerFog0;
+			builder.addQuadAdj(
+				direction, 
+				x, (short) quadBottomY, z, 
+				horizontalWidth, height, 
+				color, faceTextureId,
+				irisBlockMaterialId, lastSkyLight, blockLight,
+				f0, f1, f2, f3);
+		}
+	}
+	
+	/**
+	 * Emits an exposed vertical cross-section face with full cross-fog ({@link #CROSS_FOG_FULL})
+	 * so 100% of every exposed side face fades completely into the live sky while preserving
+	 * full depth occlusion and greedy-merging.
+	 */
+	private static void addCutVerticalQuads(
+		LodQuadBuilder builder, EDhDirection direction,
+		short x, short yMin, short z, short horizontalWidth, short yHeight,
+		int color, short faceTextureId,
+		byte irisBlockMaterialId, byte skyLight, byte blockLight)
+	{
+		if (yHeight <= 0)
+		{
+			return;
+		}
 		builder.addQuadAdj(
-			direction, 
-			x, (short) quadBottomY, z, 
-			horizontalWidth, height, 
-			color, faceTextureId,
-			irisBlockMaterialId, lastSkyLight, blockLight);
+			direction, x, yMin, z, horizontalWidth, yHeight,
+			color, faceTextureId, irisBlockMaterialId, skyLight, blockLight,
+			CROSS_FOG_FULL, CROSS_FOG_FULL, CROSS_FOG_FULL, CROSS_FOG_FULL);
+	}
+	
+	private static byte encodeTopFog(float edgeDistBlocks)
+	{
+		if (edgeDistBlocks >= CROSS_FOG_TOP_BLOCKS)
+		{
+			return 0;
+		}
+		if (edgeDistBlocks <= 0.0f)
+		{
+			return (byte) CROSS_FOG_LIP;
+		}
+		return (byte) Math.round((1.0f - edgeDistBlocks / CROSS_FOG_TOP_BLOCKS) * CROSS_FOG_LIP);
 	}
 	
 	//endregion

@@ -49,6 +49,19 @@ public class ColumnRenderBufferBuilder
 	
 	public static final PhantomArrayListPool ARRAY_LIST_POOL = new PhantomArrayListPool("Column Buffer Builder");
 	
+	/** Seamless 3x3-padded corner distance field (65x65) + 66x66 neighbor occupancy ring for one section. */
+	public static final class CutEdgeField
+	{
+		public final float[] cornerEdgeDist;
+		public final boolean[] occupiedRing;
+		
+		public CutEdgeField(float[] cornerEdgeDist, boolean[] occupiedRing)
+		{
+			this.cornerEdgeDist = cornerEdgeDist;
+			this.occupiedRing = occupiedRing;
+		}
+	}
+	
 	
 	
 	//==============//
@@ -58,6 +71,14 @@ public class ColumnRenderBufferBuilder
 	public static void makeLodRenderData(
 			LodQuadBuilder quadBuilder, ColumnRenderSource renderSource, IClientLevelWrapper clientLevelWrapper,
 			ColumnRenderSource[] adjRegions, boolean[] isSameDetailLevel)
+	{
+		makeLodRenderData(quadBuilder, renderSource, clientLevelWrapper, adjRegions, isSameDetailLevel, null);
+	}
+	
+	public static void makeLodRenderData(
+			LodQuadBuilder quadBuilder, ColumnRenderSource renderSource, IClientLevelWrapper clientLevelWrapper,
+			ColumnRenderSource[] adjRegions, boolean[] isSameDetailLevel,
+			@Nullable CutEdgeField cutEdgeField)
 	{
 		//=============//
 		// debug check //
@@ -102,6 +123,12 @@ public class ColumnRenderBufferBuilder
 			
 			
 			byte thisDetailLevel = renderSource.getDataDetailLevel();
+			boolean isTheEnd = clientLevelWrapper.getDimensionType().isTheEnd();
+			float @Nullable [] cornerEdgeDist = (cutEdgeField != null) ? cutEdgeField.cornerEdgeDist : null;
+			boolean @Nullable [] occupiedRing = (cutEdgeField != null) ? cutEdgeField.occupiedRing : null;
+			final int occRing = ColumnRenderSource.WIDTH + 2;
+			boolean[] adjCutAllowed = new boolean[EDhDirection.CARDINAL_COMPASS.length];
+			
 			for (int relX = 0; relX < ColumnRenderSource.WIDTH; relX++)
 			{
 				for (int relZ = 0; relZ < ColumnRenderSource.WIDTH; relZ++)
@@ -236,6 +263,20 @@ public class ColumnRenderBufferBuilder
 					
 					
 					
+					for (EDhDirection direction : EDhDirection.CARDINAL_COMPASS)
+					{
+						if (occupiedRing == null)
+						{
+							adjCutAllowed[direction.compassIndex] = false;
+						}
+						else
+						{
+							int rx = relX + 1 + direction.normal.x;
+							int rz = relZ + 1 + direction.normal.z;
+							adjCutAllowed[direction.compassIndex] = !isTheEnd && !occupiedRing[rx * occRing + rz];
+						}
+					}
+					
 					//==========================//
 					// build this render column //
 					//==========================//
@@ -283,8 +324,8 @@ public class ColumnRenderBufferBuilder
 						addRenderDataPointToBuilder(
 							clientLevelWrapper, phantomArrayCheckout,
 							data, topDataPoint, bottomDataPoint,
-							adjColumnViews, isSameDetailLevel, faceTileIdsByDirectionOrdinal,
-							thisDetailLevel, relX, relZ,
+							adjColumnViews, isSameDetailLevel, adjCutAllowed, faceTileIdsByDirectionOrdinal,
+							thisDetailLevel, relX, relZ, cornerEdgeDist, isTheEnd,
 							quadBuilder);
 					}
 				}// for z
@@ -293,11 +334,38 @@ public class ColumnRenderBufferBuilder
 		
 		quadBuilder.mergeQuads();
 	}
+	
+	public static boolean isNeighborChunkLoadedInVanilla(
+		IClientLevelWrapper clientLevelWrapper, int worldX, int worldZ, int stepBlocks, int minY, int maxY)
+	{
+		int minCx = worldX >> 4;
+		int minCz = worldZ >> 4;
+		if (stepBlocks <= 16)
+		{
+			return clientLevelWrapper.isChunkLoadedWithBlocks(minCx, minCz, minY, maxY);
+		}
+		int maxCx = (worldX + stepBlocks - 1) >> 4;
+		int maxCz = (worldZ + stepBlocks - 1) >> 4;
+		for (int cx = minCx; cx <= maxCx; cx++)
+		{
+			for (int cz = minCz; cz <= maxCz; cz++)
+			{
+				if (clientLevelWrapper.isChunkLoadedWithBlocks(cx, cz, minY, maxY))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+	
 	private static void addRenderDataPointToBuilder(
 			IClientLevelWrapper clientLevelWrapper, PhantomArrayListCheckout phantomArrayCheckout,
 			long renderData, long topRenderData, long bottomRenderData, 
-			ColumnRenderView[] adjColumnViews, boolean[] isSameDetailLevel, short @Nullable [] faceTileIdsByDirectionOrdinal,
-			byte detailLevel, int renderSourceOffsetPosX, int renderSourceOffsetPosZ, 
+			ColumnRenderView[] adjColumnViews, boolean[] isSameDetailLevel, boolean[] adjCutAllowed,
+			short @Nullable [] faceTileIdsByDirectionOrdinal,
+			byte detailLevel, int renderSourceOffsetPosX, int renderSourceOffsetPosZ,
+			float @Nullable [] cornerEdgeDist, boolean isTheEnd,
 			LodQuadBuilder quadBuilder)
 	{
 		long sectionPos = DhSectionPos.encode(detailLevel, renderSourceOffsetPosX, renderSourceOffsetPosZ);
@@ -427,8 +495,9 @@ public class ColumnRenderBufferBuilder
 			blockMaterialId,
 			RenderDataPointUtil.getLightSky(renderData),
 			fullBright ? LodUtil.MAX_MC_LIGHT : RenderDataPointUtil.getLightBlock(renderData),
-			topRenderData, bottomRenderData, adjColumnViews, isSameDetailLevel,
-			faceTileIdsByDirectionOrdinal);
+			topRenderData, bottomRenderData, adjColumnViews, isSameDetailLevel, adjCutAllowed,
+			faceTileIdsByDirectionOrdinal,
+			cornerEdgeDist, renderSourceOffsetPosX, renderSourceOffsetPosZ, isTheEnd);
 	}
 	
 }

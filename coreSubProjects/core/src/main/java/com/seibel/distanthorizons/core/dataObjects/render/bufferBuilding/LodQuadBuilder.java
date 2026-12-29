@@ -193,6 +193,18 @@ public class LodQuadBuilder implements AutoCloseable
 		int color, short faceTextureId,
 		byte irisBlockMaterialId, byte skyLight, byte blockLight)
 	{
+		this.addQuadAdj(dir, x, y, z, width, height, color, faceTextureId, irisBlockMaterialId, skyLight, blockLight,
+			(byte) 0, (byte) 0, (byte) 0, (byte) 0);
+	}
+	
+	public void addQuadAdj(
+		EDhDirection dir, 
+		short x, short y, short z,
+		short width, short height,
+		int color, short faceTextureId,
+		byte irisBlockMaterialId, byte skyLight, byte blockLight,
+		byte crossFog0, byte crossFog1, byte crossFog2, byte crossFog3)
+	{
 		if (dir == EDhDirection.DOWN)
 		{
 			throw new IllegalArgumentException("addQuadAdj() is only for adj direction! Not UP or Down!");
@@ -210,7 +222,8 @@ public class LodQuadBuilder implements AutoCloseable
 		}
 		
 		BufferQuad quad = this.getOrCreateBufferQuad();
-		quad.set(x, (short) (y + this.vertexYOffset), z, width, height, color, faceTextureId, irisBlockMaterialId, skyLight, blockLight, dir);
+		quad.set(x, (short) (y + this.vertexYOffset), z, width, height, color, faceTextureId, irisBlockMaterialId, skyLight, blockLight, dir,
+			crossFog0, crossFog1, crossFog2, crossFog3);
 		if (!quadList.isEmpty()
 			&& (
 				quadList.get(quadList.size() - 1).tryMerge(quad, BufferMergeDirectionEnum.EastWest)
@@ -232,13 +245,26 @@ public class LodQuadBuilder implements AutoCloseable
 		byte irisBlockMaterialId, 
 		byte skylight, byte blocklight)
 	{
+		this.addQuadUp(minX, maxY, minZ, blockWidth, color, faceTextureId, irisBlockMaterialId, skylight, blocklight,
+			(byte) 0, (byte) 0, (byte) 0, (byte) 0);
+	}
+	
+	public void addQuadUp(
+		short minX, short maxY, short minZ, 
+		short blockWidth, 
+		int color, short faceTextureId,
+		byte irisBlockMaterialId, 
+		byte skylight, byte blocklight,
+		byte crossFog0, byte crossFog1, byte crossFog2, byte crossFog3)
+	{
 		boolean isTransparent = (this.doTransparency && ColorUtil.getAlpha(color) < 255);
 		ArrayList<BufferQuad> quadList = isTransparent 
 				? this.transparentQuads[EDhDirection.UP.faceIndex] 
 				: this.opaqueQuads[EDhDirection.UP.faceIndex];
 		
 		BufferQuad quad = this.getOrCreateBufferQuad();
-		quad.set(minX, (short) (maxY + this.vertexYOffset), minZ, blockWidth, blockWidth, color, faceTextureId, irisBlockMaterialId, skylight, blocklight, EDhDirection.UP);
+		quad.set(minX, (short) (maxY + this.vertexYOffset), minZ, blockWidth, blockWidth, color, faceTextureId, irisBlockMaterialId, skylight, blocklight, EDhDirection.UP,
+			crossFog0, crossFog1, crossFog2, crossFog3);
 		quadList.add(quad);
 	}
 	
@@ -249,12 +275,25 @@ public class LodQuadBuilder implements AutoCloseable
 		byte irisBlockMaterialId, 
 		byte skylight, byte blocklight)
 	{
+		this.addQuadDown(x, y, z, blockWidth, color, faceTextureId, irisBlockMaterialId, skylight, blocklight,
+			(byte) 0, (byte) 0, (byte) 0, (byte) 0);
+	}
+	
+	public void addQuadDown(
+		short x, short y, short z, 
+		short blockWidth, 
+		int color, short faceTextureId,
+		byte irisBlockMaterialId, 
+		byte skylight, byte blocklight,
+		byte crossFog0, byte crossFog1, byte crossFog2, byte crossFog3)
+	{
 		ArrayList<BufferQuad> quadArray = (this.doTransparency && ColorUtil.getAlpha(color) < 255)
 				? this.transparentQuads[EDhDirection.DOWN.faceIndex]
 				: this.opaqueQuads[EDhDirection.DOWN.faceIndex];
 		
 		BufferQuad quad = this.getOrCreateBufferQuad();
-		quad.set(x, (short) (y + this.vertexYOffset), z, blockWidth, blockWidth, color, faceTextureId, irisBlockMaterialId, skylight, blocklight, EDhDirection.DOWN);
+		quad.set(x, (short) (y + this.vertexYOffset), z, blockWidth, blockWidth, color, faceTextureId, irisBlockMaterialId, skylight, blocklight, EDhDirection.DOWN,
+			crossFog0, crossFog1, crossFog2, crossFog3);
 		quadArray.add(quad);
 	}
 	
@@ -470,6 +509,15 @@ public class LodQuadBuilder implements AutoCloseable
 			}
 			
 			
+			byte crossFog;
+			switch (i)
+			{
+				case 0: crossFog = quad.crossFog0; break;
+				case 1: crossFog = quad.crossFog1; break;
+				case 2: crossFog = quad.crossFog2; break;
+				default: crossFog = quad.crossFog3; break;
+			}
+			
 			this.putVertex(bb, (short) (quad.x + dx), (short) (quad.y + dy), (short) (quad.z + dz),
 					quad.hasError ? ColorUtil.RED : color,
 					quad.hasError ? 0 : normalIndex,
@@ -477,6 +525,7 @@ public class LodQuadBuilder implements AutoCloseable
 					quad.hasError ? 15 : quad.skyLight,
 					quad.hasError ? 15 : quad.blockLight,
 					quad.hasError ? 0 : quad.textureTileId,
+					quad.hasError ? 0 : crossFog,
 					mx, my, mz);
 		}
 	}
@@ -486,13 +535,14 @@ public class LodQuadBuilder implements AutoCloseable
 		int color, 
 		byte normalIndex, byte irisBlockMaterialId, 
 		byte skylight, byte blocklight,
-		short textureTileId, 
+		short textureTileId, byte crossFog,
 		int mx, int my, int mz)
 	{
 		bb.putShort(x);
 		bb.putShort(y);
 		bb.putShort(z);
 		
+		int cf = crossFog & 0x3F;
 		short meta = 0;
 		{
 			skylight %= 16;
@@ -509,6 +559,8 @@ public class LodQuadBuilder implements AutoCloseable
 			if (my != 0) { mircoOffset |= (byte) (my > 0 ? 0b0100 : 0b1100); }
 			if (mz != 0) { mircoOffset |= (byte) (mz > 0 ? 0b010000 : 0b110000); }
 			meta |= (short) (mircoOffset << 8);
+			// high 2 bits of 6-bit cross-section fog factor live in unused bits 14..15 of meta
+			meta |= (short) (((cf >>> 4) & 0x03) << 14);
 		}
 		bb.putShort(meta);
 		
@@ -527,8 +579,9 @@ public class LodQuadBuilder implements AutoCloseable
 		
 		// These two bytes were originally padding to keep the vertex a multiple of 4
 		// and are treated as padding by Iris's mirror of this format, 
-		// so the tile id is invisible to shader packs.
-		bb.putShort(textureTileId);
+		// so both the 12-bit tile id and the low 4 bits of cross-section fog are invisible to shader packs.
+		short packedTileAndFog = (short) ((textureTileId & 0x0FFF) | ((cf & 0x0F) << 12));
+		bb.putShort(packedTileAndFog);
 	}
 	
 	//endregion
